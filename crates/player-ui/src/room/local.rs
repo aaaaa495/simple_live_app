@@ -199,8 +199,20 @@ pub(super) enum Presented {
     Finished { partial: bool },
 }
 
+/// 极限低延迟模式，由环境变量 `SIMPLE_LIVE_ULTRA_LOW_LATENCY=1` 开启。
+/// 开启后不等待音频时钟和刷新节拍，每次绘制丢弃排队旧帧，只呈现已解出的最新一帧；
+/// 卡顿、丢帧、音画不同步均不在考虑范围内。默认关闭，行为与原来一致。
+pub(super) fn ultra_low_latency() -> bool {
+    match std::env::var("SIMPLE_LIVE_ULTRA_LOW_LATENCY") {
+        Ok(v) => !v.is_empty() && v != "0",
+        Err(_) => false,
+    }
+}
+
 pub(super) struct Playback {
     pub sound: Option<Sound>,
+    /// 极限低延迟：仅保留最新一帧，不参与音频同步。见 [`ultra_low_latency`]。
+    ultra: bool,
     path: Option<PathBuf>,
     workers: Workers,
     pub(super) totals: Arc<Totals>,
@@ -276,6 +288,7 @@ impl Playback {
     ) -> Self {
         Self {
             sound: None,
+            ultra: ultra_low_latency(),
             path,
             workers,
             totals,
@@ -586,6 +599,15 @@ impl Playback {
     // 每次至多接收两次替代帧。通道为空或 EOF 时继续保留最后一帧。
     // 纹理已经上传只影响软件重试，不应阻止重新检查 PTS。
     fn prepare(&mut self, position: Duration, phase: &'static str) -> Result<Option<i64>> {
+        if self.ultra {
+            // 极限低延迟：不等音频时钟，也不做迟到判断。把通道里已经解出的帧全部取出，
+            // 每次替换掉旧 pending（旧帧归还解码名额），最终只留下最新一帧立刻上屏。
+            if self.pending.is_none() {
+                self.receive(None)?;
+            }
+            while self.pending.is_some() && self.receive(Some(i64::MAX))? {}
+            return Ok(self.pending.is_some().then_some(self.clock.due));
+        }
         let enter = self.trace.as_deref().map(Trace::enter);
         if self.pending.is_none() {
             self.receive(None)?;
