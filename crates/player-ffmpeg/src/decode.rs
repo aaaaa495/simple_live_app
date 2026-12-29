@@ -290,7 +290,12 @@ impl<B: Backend, F: FnMut(B::Output) -> bool> Decoder<Video<B, F>> {
             }
             check("decode", av::avcodec_parameters_to_context(codec.0, par))?;
             (*codec.0).pkt_timebase = timing.time_base;
-            (*codec.0).thread_count = 2;
+            // 极限低延迟：软件解码改为单线程，避免帧级多线程解码器先攒几帧再输出。
+            let ultra = match std::env::var("SIMPLE_LIVE_ULTRA_LOW_LATENCY") {
+                Ok(v) => !v.is_empty() && v != "0",
+                Err(_) => false,
+            };
+            (*codec.0).thread_count = if ultra { 1 } else { 2 };
             (*codec.0).max_pixels = 4096 * 2304;
             (*codec.0).apply_cropping = 1;
             (*codec.0).err_recognition |= av::AV_EF_EXPLODE;
