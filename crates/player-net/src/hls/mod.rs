@@ -145,6 +145,13 @@ fn initial_index(media: &Media) -> Result<usize, NetError> {
     Ok(start.max(media.segments.len().saturating_sub(3)))
 }
 
+fn ultra_low_latency() -> bool {
+    match std::env::var("SIMPLE_LIVE_ULTRA_LOW_LATENCY") {
+        Ok(v) => !v.is_empty() && v != "0",
+        Err(_) => false,
+    }
+}
+
 fn check_timeline(previous: Option<u64>, current: u64) -> Result<(), NetError> {
     if previous.is_some_and(|old| old != current) {
         Err(NETWORK)
@@ -180,7 +187,12 @@ impl Hls {
         let Playlist::Media(media) = snapshot else {
             return Err(INVALID);
         };
-        let next = initial_index(&media)?;
+        let mut next = initial_index(&media)?;
+        // 极限低延迟：普通直播 HLS 直接从清单最后一个（最新完成的）分片起播，
+        // 跳过默认为追平抖动预留的额外 2 个分片。点播式结束清单保持原逻辑。
+        if !media.ended && ultra_low_latency() && !media.segments.is_empty() {
+            next = media.segments.len() - 1;
+        }
         let first = media.segments.get(next).ok_or(INVALID)?;
         let container = if first.init.is_some() {
             Container::FragmentedMp4
