@@ -511,7 +511,8 @@ impl Room {
             backend,
             l.workers.clone(),
         )?;
-        if !l.no_audio {
+        // 极限低延迟模式直接丢掉音频：不建解码线程、不开 WASAPI，也不再受音画同步约束。
+        if !l.no_audio && !super::local::ultra_low_latency() {
             playback.sound = Some(Sound::start_with_output(
                 Input::Live(audio),
                 &l.workers,
